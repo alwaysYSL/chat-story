@@ -4,7 +4,7 @@ import { beginGen, endGen, exclusive, patchGen, UserError } from '../generate';
 import { appendBlocks, parseMarkdown } from '../markdown';
 import { createChapter, createStory, getStoryPages, savePageDoc } from '../pages';
 import { costUsd, isPeak } from '../pricing';
-import { estimateTokens, findModel, type ModelRef } from '../providers';
+import { estimateTokens, findModel, hasKey, type ModelRef } from '../providers';
 import { getSettings, markChanged, temperatureFor } from '../settings';
 import { countWords, uid } from '../util';
 import { castName, historyOf, loadWorld, macro, messageText, names, transcript, type RpWorld } from './context';
@@ -149,7 +149,7 @@ export function convertToStory(chatId: string, o: StoryOptions, model: ModelRef)
   return exclusive(async () => {
     const s = await getSettings();
     const r = findModel(s.providers, model);
-    if (!r || !r.provider.apiKey.trim()) throw new UserError('nokey', 'Pilih model dan isi API key penyedianya dulu di Pengaturan → Penyedia AI.');
+    if (!r || !hasKey(r.provider)) throw new UserError('nokey', 'Pilih model dan isi API key penyedianya dulu di Pengaturan → Penyedia AI.');
     const w = await loadWorld(chatId);
     if (!w) throw new Error('Chat tidak ditemukan.');
     const chunks = chunksOf(storyMessages(w, o.range));

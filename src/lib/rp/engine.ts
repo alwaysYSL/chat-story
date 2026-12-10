@@ -2,7 +2,7 @@ import { db, type Chat, type Message, type RpLength, type UsageLog, type Version
 import { ApiError, streamChat, type ApiMessage } from '../api';
 import { beginGen, currentGen, endGen, exclusive, holdBusy, patchGen, stopGeneration, UserError } from '../generate';
 import { costUsd, isPeak } from '../pricing';
-import { estimateTokens, findModel, PROVIDER_INFO, usableModels, type ModelRef } from '../providers';
+import { estimateTokens, findModel, hasKey, PROVIDER_INFO, usableModels, type ModelRef } from '../providers';
 import { getSettings, markChanged, temperatureFor, type Creativity, type Settings } from '../settings';
 import { countWords, uid } from '../util';
 import {
@@ -307,7 +307,7 @@ async function chainRun(chatId: string, first: Message, s: Settings, count: numb
 async function requireKey(m: ModelRef) {
   const s = await getSettings();
   const r = findModel(s.providers, m);
-  if (!r || !r.provider.apiKey.trim()) throw new UserError('nokey', 'Pilih model dan isi API key penyedianya dulu di Pengaturan → Penyedia AI.');
+  if (!r || !hasKey(r.provider)) throw new UserError('nokey', 'Pilih model dan isi API key penyedianya dulu di Pengaturan → Penyedia AI.');
 }
 
 /** Coba lagi; `speakerId` (grup) = tulis ulang sebagai karakter lain. */
@@ -558,7 +558,7 @@ export function impersonate(chatId: string, hint: string, model: ModelRef, onLiv
   return exclusive(async () => {
     const s = await getSettings();
     const r = findModel(s.providers, model);
-    if (!r || !r.provider.apiKey.trim()) throw new UserError('nokey', 'Pilih model dan isi API key penyedianya dulu di Pengaturan → Penyedia AI.');
+    if (!r || !hasKey(r.provider)) throw new UserError('nokey', 'Pilih model dan isi API key penyedianya dulu di Pengaturan → Penyedia AI.');
     const w = await loadWorld(chatId);
     if (!w) throw new Error('Chat tidak ditemukan.');
     const signal = beginGen({ chatId, messageId: '', pageId: null, mode: 'impersonate', live: '', words: 0, thinking: false, kind: 'new' });
@@ -1051,7 +1051,7 @@ export function suggestReplies(chatId: string, model: ModelRef): Promise<string[
   return exclusive(async () => {
     const s = await getSettings();
     const r = findModel(s.providers, model);
-    if (!r || !r.provider.apiKey.trim()) throw new UserError('nokey', 'Pilih model dan isi API key penyedianya dulu di Pengaturan → Penyedia AI.');
+    if (!r || !hasKey(r.provider)) throw new UserError('nokey', 'Pilih model dan isi API key penyedianya dulu di Pengaturan → Penyedia AI.');
     const w = await loadWorld(chatId);
     if (!w) throw new Error('Chat tidak ditemukan.');
     const signal = beginGen({ chatId, messageId: '', pageId: null, mode: 'impersonate', live: '', words: 0, thinking: false, kind: 'new', status: 'Menyiapkan saran…' });

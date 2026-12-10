@@ -1,8 +1,8 @@
 # Chat Story — Spesifikasi Aplikasi
 
-Aplikasi Android (PWA dan APK) untuk menulis cerita hobi bersama AI (DeepSeek, Vikey, Poolside, TokenKoding, OpenRouter, atau penyedia lain berformat OpenAI), dengan alur kerja seperti Notion mobile + Notion AI, tetapi hanya berisi fitur yang dibutuhkan. Mulai Versi 3 ada modul **Roleplay** (bagian 14).
+Aplikasi Android (PWA dan APK) untuk menulis cerita hobi bersama AI (DeepSeek, Vikey, Poolside, TokenKoding, OpenRouter, Yeta, atau penyedia lain berformat OpenAI), dengan alur kerja seperti Notion mobile + Notion AI, tetapi hanya berisi fitur yang dibutuhkan. Mulai Versi 3 ada modul **Roleplay** (bagian 14).
 
-Status: Versi 1, 2, dan 3 (3.0–3.3) selesai.
+Status: Versi 1, 2, dan 3 (3.0–3.4) selesai.
 
 ---
 
@@ -126,7 +126,7 @@ Tampilan dan perilaku mengikuti aplikasi chat AI pada umumnya (ChatGPT, Claude, 
 Mencari di judul dan isi semua page, serta judul chat.
 
 ### 4.6 Pengaturan
-- **Penyedia AI:** daftar penyedia (DeepSeek, Vikey, Poolside, TokenKoding, OpenRouter bawaan, plus penyedia lain yang bisa ditambah). Per penyedia: nama, base URL, API key, tes koneksi, dan daftar model. Per model: model id, nama tampilan, bisa membaca gambar atau tidak, cara mengatur thinking, dan harga per 1 juta token (USD atau Rupiah; boleh kosong), tagihan minimal per permintaan, dan batas konteks. Tombol **Ambil daftar model** mengisi model dari endpoint `/models` penyedia.
+- **Penyedia AI:** daftar penyedia (DeepSeek, Vikey, Poolside, TokenKoding, OpenRouter, Yeta bawaan, plus penyedia lain yang bisa ditambah). Per penyedia: nama, base URL, satu atau beberapa API key (bagian 6.1), tes koneksi, dan daftar model. Per model: model id, nama tampilan, bisa membaca gambar atau tidak, cara mengatur thinking, dan harga per 1 juta token (USD atau Rupiah; boleh kosong), tagihan minimal per permintaan, dan batas konteks. Tombol **Ambil daftar model** mengisi model dari endpoint `/models` penyedia.
 - **Model default**, thinking default, kreativitas (Stabil / Normal / Liar).
 - **Panjang tulisan:** target pembukaan (default 2000–3000 kata), target lanjutan (default 500–700 kata), batas saran bab baru (default 5.000 kata).
 - **Biaya:** kurs USD → Rupiah (manual), peringatan jam peak (08–11 dan 13–17 WIB, Senin–Jumat).
@@ -234,9 +234,18 @@ user   : brief + seluruh naskah (berurutan per bab) + pertanyaan pertama
 - Harga dihitung dari tabel harga (off-peak/peak) yang disimpan di aplikasi dan bisa diperbarui lewat update aplikasi.
 
 ### 6.5 Error yang ditangani (pesan bahasa Indonesia)
-Tidak ada internet · API key salah · saldo habis · terlalu banyak permintaan · server sibuk · model/alamat tidak ditemukan · konten/gambar ditolak oleh pemeriksaan konten penyedia · koneksi terputus saat streaming.
+Tidak ada internet · API key salah · saldo/kuota habis (termasuk yang dikirim penyedia sebagai error 403/429 berisi kata "quota"/"balance") · terlalu banyak permintaan · server sibuk · model/alamat tidak ditemukan · konten/gambar ditolak oleh pemeriksaan konten penyedia · koneksi terputus saat streaming.
 
 ---
+
+### 6.1 Beberapa API key per penyedia (3.4.0)
+
+- Di editor penyedia, **Tambah API key cadangan** menambah kolom key berikutnya. Key 1 dipakai lebih dulu.
+- Kalau permintaan ditolak karena key (saldo/kuota habis, key tidak berlaku, atau batas permintaan), aplikasi langsung mengulang permintaan yang sama dengan key berikutnya dan menampilkan pemberitahuan singkat ("Key 1 Yeta habis, pindah ke key 2."). Pergantian hanya terjadi sebelum ada teks; koneksi yang putus di tengah tulisan tidak mengganti key.
+- Key bermasalah ditandai dan dipakai paling akhir: habis/ditolak selama 24 jam, batas permintaan selama 1 menit. Setelah itu otomatis dicoba lagi sesuai urutan. Key bertanda yang ternyata berhasil langsung dibersihkan tandanya.
+- Kalau semua key ditolak, muncul pesan error seperti biasa, diawali "Semua n API key … sudah dicoba."
+- **Cek ulang semua key** (pengganti Tes koneksi kalau key lebih dari satu) mengetes setiap key dan memperbarui tandanya.
+- Key dari satu akun biasanya berbagi saldo akun yang sama, jadi key cadangan berguna kalau berasal dari akun lain. Semua key hanya disimpan di HP dan tidak ikut backup.
 
 ## 7. Lampiran
 
@@ -313,6 +322,12 @@ Data diberi nomor versi skema dengan migrasi otomatis. Aplikasi membuat backup o
 | 3 | Foto avatar (lihat, perbesar, crop saat unggah), model & kreativitas per karakter, lihat yang dikirim ke AI, saran balasan, cabang chat, sematkan & cari pesan, jadikan cerita, gaya cerita per chat (bagian 14.12) | 3.1.0 ✓ |
 | 4 | Group chat: beberapa karakter dalam satu chat (bagian 14.13) | 3.2.0 ✓ |
 | 5 | Konsistensi cerita: keadaan adegan otomatis, memori linimasa & rencana otomatis, instruksi kesinambungan, suhu Konsisten (bagian 14.14) | 3.3.0 ✓ |
+
+**Tambahan di luar modul roleplay:**
+
+| # | Fitur | Rilis |
+|---|---|---|
+| 1 | **Yeta** sebagai penyedia bawaan (DeepSeek V4.1 Flash, varian uncensored, GLM 5.3 Flash, Kimi K3.1 Pro; harga USD). **Beberapa API key per penyedia** dengan pergantian otomatis (bagian 6.1) | 3.4.0 ✓ |
 
 **Tidak dibuat:** pembuatan gambar, sinkronisasi cloud, kolaborasi, agent/asisten kustom, database/tabel, template, input suara terpisah (pakai ketik suara Gboard), sub-page lebih dari satu tingkat. Untuk Roleplay: galeri/berbagi karakter publik, script lorebook, suara (TTS).
 

@@ -1313,6 +1313,20 @@ section {
   gap: 8px;
   align-items: center;
 }
+.key-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.key-item {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-bottom: 8px;
+}
+.key-state {
+  color: var(--text-3);
+}
 .field-row {
   display: flex;
   align-items: center;
