@@ -1,6 +1,6 @@
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db } from '../db';
-import { presetProviders, withPresetDefaults, type ModelConfig, type ModelRef, type ProviderConfig } from './providers';
+import { hasKey, presetProviders, withPresetDefaults, type ModelConfig, type ModelRef, type ProviderConfig } from './providers';
 
 export type Creativity = 'stable' | 'normal' | 'wild';
 
@@ -131,5 +131,5 @@ export async function updateProvider(id: string, fn: (p: ProviderConfig) => Prov
 }
 
 export function hasAnyKey(s: Settings): boolean {
-  return s.providers.some((p) => p.apiKey.trim() && p.models.length);
+  return s.providers.some((p) => hasKey(p) && p.models.length);
 }

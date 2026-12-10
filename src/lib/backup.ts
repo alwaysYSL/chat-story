@@ -57,7 +57,7 @@ export async function readAllData(): Promise<DataSet> {
 export async function dataToBackupBlob(d: DataSet, exportedAt = Date.now()): Promise<Blob> {
   const safeSettings: Partial<Settings> = {
     ...d.settings,
-    providers: d.settings.providers.map((p) => ({ ...p, apiKey: '' })),
+    providers: d.settings.providers.map((p) => ({ ...p, apiKey: '', moreKeys: undefined })),
   };
   const parts: BlobPart[] = [
     `{"app":"chat-story","schema":${SCHEMA_VERSION},"exportedAt":${exportedAt},`,

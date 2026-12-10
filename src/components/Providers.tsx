@@ -3,12 +3,15 @@ import { useNavigate } from 'react-router-dom';
 import { listModels, testProvider, type RemoteModel } from '../lib/api';
 import { isNative } from '../lib/native';
 import { formatPrice } from '../lib/pricing';
+import { activeMark, PROBLEM_LABEL, useKeyState } from '../lib/keys';
 import {
   defaultThinkingStyle,
+  hasKey,
   isValidBaseUrl,
   markEdited,
   presetKey,
   newCustomProvider,
+  providerKeys,
   PROVIDER_INFO,
   usableModels,
   type ModelConfig,
@@ -18,8 +21,8 @@ import {
 } from '../lib/providers';
 import { db } from '../db';
 import { getSettings, updateSettings, useSettings, type Settings } from '../lib/settings';
-import { uid } from '../lib/util';
-import { IconCheck, IconChevron, IconDown, IconPlus, IconSettings } from './Icons';
+import { timeAgo, uid } from '../lib/util';
+import { IconCheck, IconChevron, IconClose, IconDown, IconPlus, IconSettings } from './Icons';
 import { ConfirmSheet, Sheet, SheetItem, Toggle, toast } from './ui';
 
 /* ---------- Pilih model (di chat) ---------- */
@@ -119,6 +122,7 @@ function kTok(n: number): string {
 
 export function ProviderList() {
   const s = useSettings();
+  const keyState = useKeyState() ?? {};
   const [editing, setEditing] = useState<ProviderConfig | null>(null);
   const [picker, setPicker] = useState(false);
   if (!s) return null;
@@ -127,18 +131,23 @@ export function ProviderList() {
 
   return (
     <>
-      {s.providers.map((p) => (
-        <button key={p.id} className="provider-row" onClick={() => setEditing(p)}>
-          <span className="provider-text">
-            <b>{p.name}</b>
-            <small>
-              {p.apiKey.trim() ? 'API key terisi' : 'Belum ada API key'} · {p.models.length} model
-            </small>
-          </span>
-          <span className={'dot' + (p.apiKey.trim() ? ' on' : '')} />
-          <IconChevron size={18} />
-        </button>
-      ))}
+      {s.providers.map((p) => {
+        const keys = providerKeys(p);
+        const marked = keys.filter((k) => activeMark(keyState, p.id, k)).length;
+        const keyText = !keys.length ? 'Belum ada API key' : keys.length === 1 ? 'API key terisi' : `${keys.length} API key${marked ? ` (${marked} habis/ditolak)` : ''}`;
+        return (
+          <button key={p.id} className="provider-row" onClick={() => setEditing(p)}>
+            <span className="provider-text">
+              <b>{p.name}</b>
+              <small>
+                {keyText} · {p.models.length} model
+              </small>
+            </span>
+            <span className={'dot' + (keys.length > marked ? ' on' : '')} />
+            <IconChevron size={18} />
+          </button>
+        );
+      })}
       <button className="provider-row add" onClick={() => setEditing(newCustomProvider(uid()))}>
         <IconPlus size={18} /> Tambah penyedia lain (format OpenAI)
       </button>
@@ -299,14 +308,21 @@ function ProviderEditor({ initial, isNew, onClose }: { initial: ProviderConfig; 
   const [p, setP] = useState(initial);
   const [showKey, setShowKey] = useState(false);
   const [testing, setTesting] = useState(false);
-  const [result, setResult] = useState<string | null>(null);
+  const [result, setResult] = useState<{ ok: boolean; text: string }[] | null>(null);
+  const loadedState = useKeyState();
+  const keyState = loadedState ?? {};
+  /** baris kolom key (boleh ada yang kosong selama diedit) */
+  const rows = [p.apiKey, ...(p.moreKeys ?? [])];
+  const setRows = (list: string[]) => set({ apiKey: list[0] ?? '', moreKeys: list.slice(1) });
+  const keys = providerKeys(p);
+  const firstReady = keys.find((k) => !activeMark(keyState, p.id, k));
   const [editModel, setEditModel] = useState<{ index: number; model: ModelConfig } | null>(null);
   const [remote, setRemote] = useState<RemoteModel[] | null>(null);
   const [browsing, setBrowsing] = useState(false);
   const browse = async () => {
     setBrowsing(true);
     try {
-      const list = await listModels({ ...p, baseUrl: p.baseUrl.trim(), apiKey: p.apiKey.trim() });
+      const list = await listModels({ ...p, baseUrl: p.baseUrl.trim() });
       if (!list.length) toast(`${p.name} tidak mengirim model apa pun.`);
       else setRemote(list);
     } catch (e) {
@@ -337,7 +353,7 @@ function ProviderEditor({ initial, isNew, onClose }: { initial: ProviderConfig; 
   const set = (patch: Partial<ProviderConfig>) => setP((x) => ({ ...x, ...patch }));
   const [removed, setRemoved] = useState<string[]>([]);
 
-  useEffect(() => setResult(null), [p.apiKey, p.baseUrl]);
+  useEffect(() => setResult(null), [rows.join('\n'), p.baseUrl]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const save = async (close = true): Promise<boolean> => {
     if (!s) return false;
@@ -345,7 +361,8 @@ function ProviderEditor({ initial, isNew, onClose }: { initial: ProviderConfig; 
       toast('Base URL harus diawali https:// dan berisi alamat yang valid.');
       return false;
     }
-    const clean = { ...p, name: p.name.trim() || 'Penyedia lain', baseUrl: p.baseUrl.trim(), apiKey: p.apiKey.trim() };
+    const list = providerKeys(p);
+    const clean = { ...p, name: p.name.trim() || 'Penyedia lain', baseUrl: p.baseUrl.trim(), apiKey: list[0] ?? '', moreKeys: list.length > 1 ? list.slice(1) : undefined };
     // Dibaca ulang di dalam transaksi supaya perubahan lain yang belum tampil di layar tidak tertimpa.
     await db.transaction('rw', db.kv, async () => {
       const cur = await getSettings();
@@ -353,8 +370,8 @@ function ProviderEditor({ initial, isNew, onClose }: { initial: ProviderConfig; 
       const providers = exists ? cur.providers.map((x) => (x.id === p.id ? clean : x)) : [...cur.providers, clean];
       // Kalau model default belum bisa dipakai, jadikan model pertama yang bisa dipakai sebagai default.
       const def = providers.find((x) => x.id === cur.defaultModel.provider);
-      const defOk = def?.apiKey && def.models.some((m) => m.id === cur.defaultModel.model);
-      const first = providers.find((x) => x.apiKey && x.models.length);
+      const defOk = def && hasKey(def) && def.models.some((m) => m.id === cur.defaultModel.model);
+      const first = providers.find((x) => hasKey(x) && x.models.length);
       await db.kv.put({
         key: 'settings',
         value: {
@@ -372,18 +389,23 @@ function ProviderEditor({ initial, isNew, onClose }: { initial: ProviderConfig; 
     return true;
   };
 
+  /** Tes koneksi; dengan beberapa key = Cek ulang semua key (tanda habis/ditolak diperbarui). */
   const test = async () => {
     setTesting(true);
     setResult(null);
-    try {
-      const r = await testProvider({ ...p, baseUrl: p.baseUrl.trim(), apiKey: p.apiKey.trim() });
-      setResult(r.text);
-      await save(false);
-    } catch (e) {
-      setResult('Gagal: ' + (e as Error).message);
-    } finally {
-      setTesting(false);
+    const out: { ok: boolean; text: string }[] = [];
+    const many = keys.length > 1;
+    for (let i = 0; i < keys.length; i++) {
+      try {
+        const r = await testProvider({ ...p, baseUrl: p.baseUrl.trim(), apiKey: keys[i] });
+        out.push({ ok: true, text: (many ? `Key ${i + 1}: ` : '') + r.text });
+      } catch (e) {
+        out.push({ ok: false, text: (many ? `Key ${i + 1} gagal: ` : 'Gagal: ') + (e as Error).message });
+      }
+      setResult([...out]);
     }
+    if (out.some((x) => x.ok)) await save(false);
+    setTesting(false);
   };
 
   return (
@@ -413,21 +435,53 @@ function ProviderEditor({ initial, isNew, onClose }: { initial: ProviderConfig; 
               onChange={(e) => set({ baseUrl: e.target.value })}
             />
           </label>
-          <label className="field">
-            <span>API key</span>
-            <div className="key-row">
-              <input
-                className="input"
-                type={showKey ? 'text' : 'password'}
-                value={p.apiKey}
-                autoComplete="off"
-                placeholder="Tempel API key di sini"
-                onChange={(e) => set({ apiKey: e.target.value })}
-              />
+          <div className="field">
+            <span className="key-head">
+              API key
               <button className="btn btn-small" onClick={() => setShowKey((v) => !v)}>
                 {showKey ? 'Sembunyi' : 'Lihat'}
               </button>
-            </div>
+            </span>
+            {rows.map((k, i) => {
+              const mark = k.trim() ? activeMark(keyState, p.id, k.trim()) : null;
+              const state = mark
+                ? `${PROBLEM_LABEL[mark.problem]} ${timeAgo(mark.at)}, dipakai paling akhir${mark.problem === 'rate' ? ' selama 1 menit' : ' sampai 24 jam atau Cek ulang berhasil'}`
+                : k.trim() && k.trim() === firstReady
+                  ? 'dipakai sekarang'
+                  : k.trim()
+                    ? 'cadangan'
+                    : '';
+              return (
+                <div key={i} className="key-item">
+                  <div className="key-row">
+                    <input
+                      className="input"
+                      type={showKey ? 'text' : 'password'}
+                      value={k}
+                      autoComplete="off"
+                      aria-label={`API key ${i + 1}`}
+                      placeholder={i === 0 ? 'Tempel API key di sini' : 'Tempel key cadangan'}
+                      onChange={(e) => setRows(rows.map((x, j) => (j === i ? e.target.value : x)))}
+                    />
+                    {rows.length > 1 && (
+                      <button className="icon-btn" aria-label={`Hapus key ${i + 1}`} onClick={() => setRows(rows.filter((_, j) => j !== i))}>
+                        <IconClose size={16} />
+                      </button>
+                    )}
+                  </div>
+                  {loadedState && (rows.length > 1 || mark) && state && (
+                    <small className={'key-state' + (mark ? ' warn-text' : '')}>
+                      Key {i + 1}: {state}
+                    </small>
+                  )}
+                </div>
+              );
+            })}
+            {rows[rows.length - 1]?.trim() && (
+              <button className="provider-row add" onClick={() => setRows([...rows, ''])}>
+                <IconPlus size={18} /> Tambah API key cadangan
+              </button>
+            )}
             <small>
               {info.keyUrl && (
                 <>
@@ -438,14 +492,19 @@ function ProviderEditor({ initial, isNew, onClose }: { initial: ProviderConfig; 
                   .{' '}
                 </>
               )}
+              {rows.length > 1 ? 'Kalau satu key habis, ditolak, atau kena batas permintaan, aplikasi otomatis memakai key berikutnya. ' : ''}
               Disimpan hanya di HP ini dan tidak ikut backup.
             </small>
-          </label>
-          <button className="btn wide" disabled={testing || !p.apiKey.trim()} onClick={() => void test()}>
-            {testing ? 'Mengecek…' : info.balance ? 'Tes koneksi & cek saldo' : 'Tes koneksi'}
+          </div>
+          <button className="btn wide" disabled={testing || !keys.length} onClick={() => void test()}>
+            {testing ? 'Mengecek…' : keys.length > 1 ? `Cek ulang semua key (${keys.length})` : info.balance ? 'Tes koneksi & cek saldo' : 'Tes koneksi'}
           </button>
-          {!info.balance && <p className="note">Tes koneksi mengirim satu pesan sangat pendek ke model pertama (biayanya sangat kecil).</p>}
-          {result && <p className={'note' + (result.startsWith('Gagal') ? ' err' : ' ok')}>{result}</p>}
+          {!info.balance && <p className="note">{keys.length > 1 ? 'Setiap key' : 'Tes koneksi'} mengirim satu pesan sangat pendek ke model pertama (biayanya sangat kecil).</p>}
+          {result?.map((r, i) => (
+            <p key={i} className={'note' + (r.ok ? ' ok' : ' err')}>
+              {r.text}
+            </p>
+          ))}
 
           <h4 className="sub-head">Model</h4>
           {p.models.length === 0 && <p className="note">Belum ada model. Tambahkan model id dari daftar model penyedia.</p>}
@@ -460,7 +519,7 @@ function ProviderEditor({ initial, isNew, onClose }: { initial: ProviderConfig; 
               <IconChevron size={18} />
             </button>
           ))}
-          <button className="provider-row add" disabled={!p.apiKey.trim() || browsing} onClick={() => void browse()}>
+          <button className="provider-row add" disabled={!keys.length || browsing} onClick={() => void browse()}>
             <IconDown size={18} /> {browsing ? 'Mengambil daftar model…' : 'Ambil daftar model dari penyedia'}
           </button>
           <button

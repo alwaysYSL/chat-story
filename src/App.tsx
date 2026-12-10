@@ -4,7 +4,8 @@ import { maybeAutoBackup } from './lib/autobackup';
 import { flushEditors } from './lib/editors';
 import { runMigrations } from './lib/migrations';
 import { exitApp, installBackButton, installExternalLinkHandler } from './lib/native';
-import { ToastHost } from './components/ui';
+import { toast, ToastHost } from './components/ui';
+import { setKeyNotifier } from './lib/keys';
 import { UpdateBanner } from './components/UpdateBanner';
 import { recoverInterrupted } from './lib/generate';
 import { purgeTrash } from './lib/pages';
@@ -27,6 +28,9 @@ import RpChat from './screens/rp/RpChat';
 import GroupNew from './screens/rp/GroupNew';
 import { purgeRpTrash } from './lib/rp/data';
 import { PhotoViewer } from './components/rp/PhotoViewer';
+
+// Pemberitahuan saat permintaan pindah ke API key cadangan.
+setKeyNotifier(toast);
 
 function Startup() {
   useEffect(() => {

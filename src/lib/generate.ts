@@ -29,7 +29,7 @@ import {
   openingInstr,
   reminderBlock,
 } from './prompts';
-import { findModel, PROVIDER_INFO, type ModelRef } from './providers';
+import { findModel, hasKey, PROVIDER_INFO, type ModelRef } from './providers';
 import { getSettings, markChanged, temperatureFor, type Settings } from './settings';
 import { countWords, firstWords, uid } from './util';
 
@@ -229,7 +229,7 @@ export function sendMessage(o: SendOptions): Promise<SendResult> {
 async function doSend(o: SendOptions): Promise<SendResult> {
   const s = await getSettings();
   const resolved = findModel(s.providers, o.model);
-  if (!resolved || !resolved.provider.apiKey.trim()) {
+  if (!resolved || !hasKey(resolved.provider)) {
     throw new UserError('nokey', 'Pilih model dan isi API key penyedianya dulu di Pengaturan → Penyedia AI.');
   }
   await flushEditors();
@@ -425,7 +425,7 @@ async function run({ chat, user, asst, settings: s, kind, prefixText, prevStatus
     if (!resolved) {
       throw new ApiError('notfound', `Model "${user.model}" tidak ada lagi di Pengaturan → Penyedia AI. Tambahkan lagi atau kirim ulang dengan model lain.`);
     }
-    if (!resolved.provider.apiKey.trim()) {
+    if (!hasKey(resolved.provider)) {
       throw new ApiError('auth', `API key ${resolved.provider.name} kosong. Isi di Pengaturan → Penyedia AI.`);
     }
     const vision = resolved.model.vision;
@@ -741,7 +741,7 @@ export interface RetryOptions {
 async function applyModel(s: Settings, user: Message, asst: Message, o: RetryOptions): Promise<[Message, Message]> {
   if (!o.model) return [user, asst];
   const r = findModel(s.providers, o.model);
-  if (!r || !r.provider.apiKey.trim()) {
+  if (!r || !hasKey(r.provider)) {
     throw new UserError('nokey', 'Pilih model dan isi API key penyedianya dulu di Pengaturan → Penyedia AI.');
   }
   const patch = { provider: o.model.provider, model: o.model.model, thinking: o.thinking ?? user.thinking };

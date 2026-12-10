@@ -3,7 +3,7 @@
  * dengan sedikit perbedaan (cara mematikan thinking, cek saldo, lanjutan prefix).
  */
 
-export type ProviderKind = 'deepseek' | 'vikey' | 'poolside' | 'openrouter' | 'tokenkoding' | 'custom';
+export type ProviderKind = 'deepseek' | 'vikey' | 'poolside' | 'openrouter' | 'tokenkoding' | 'yeta' | 'custom';
 
 /** Cara menyalakan/mematikan mode berpikir untuk model ini. */
 export type ThinkingStyle = 'deepseek' | 'poolside' | 'openrouter' | 'none';
@@ -38,8 +38,20 @@ export interface ProviderConfig {
   kind: ProviderKind;
   name: string;
   baseUrl: string;
+  /** key pertama */
   apiKey: string;
+  /** key cadangan (dipakai bergantian kalau key sebelumnya habis atau ditolak); tidak ikut backup */
+  moreKeys?: string[];
   models: ModelConfig[];
+}
+
+/** Semua API key penyedia, urut seperti di Pengaturan (kosong dan duplikat dibuang). */
+export function providerKeys(p: Pick<ProviderConfig, 'apiKey' | 'moreKeys'>): string[] {
+  return [...new Set([p.apiKey, ...(p.moreKeys ?? [])].map((k) => k.trim()).filter(Boolean))];
+}
+
+export function hasKey(p: Pick<ProviderConfig, 'apiKey' | 'moreKeys'>): boolean {
+  return providerKeys(p).length > 0;
 }
 
 export interface ModelRef {
@@ -101,6 +113,14 @@ export const PROVIDER_INFO: Record<ProviderKind, ProviderInfo> = {
     peak: false,
     web: false,
     note: 'Bayar Rupiah lewat QRIS, banyak model open-weight. Tagihan minimal Rp10 per permintaan. Hanya bisa dipakai di aplikasi Android (APK), karena TokenKoding tidak mengizinkan aplikasi web.',
+  },
+  yeta: {
+    keyUrl: 'https://platform.yeta.ai/',
+    balance: false,
+    prefix: false,
+    peak: false,
+    web: true,
+    note: 'Model open-weight (DeepSeek V4.1 Flash, GLM 5.3 Flash, Kimi K3.1 Pro) dengan harga dolar, ada varian uncensored. Prompt dan hasil tidak disimpan (zero data retention). Saldo dicek di platform.yeta.ai.',
   },
   custom: {
     keyUrl: '',
@@ -201,6 +221,20 @@ export function presetProviders(): ProviderConfig[] {
         },
       ],
     },
+    {
+      // Harga dari yeta.ai dan platform.yeta.ai/api/pricing (USD per 1 juta token), Desember 2026.
+      id: 'yeta',
+      kind: 'yeta',
+      name: 'Yeta',
+      baseUrl: 'https://platform.yeta.ai/v1',
+      apiKey: '',
+      models: [
+        DS('deepseek-v4.1-flash', 'DeepSeek V4.1 Flash', true, { in: 0.08, cache: 0.01, out: 0.35 }),
+        DS('deepseek-v4.1-flash-uncensored', 'DeepSeek V4.1 Flash Uncensored', false, { in: 0.08, cache: 0.01, out: 0.35 }),
+        { ...DS('glm-5.3-flash', 'GLM 5.3 Flash', false, { in: 0.08, cache: 0.03, out: 0.42 }), context: 262_144 },
+        { ...DS('kimi-k3.1-pro', 'Kimi K3.1 Pro', false, { in: 1.8, cache: 0.2, out: 4 }), thinking: 'none', context: 1_048_576 },
+      ],
+    },
   ];
 }
 
@@ -209,7 +243,7 @@ export function newCustomProvider(id: string): ProviderConfig {
 }
 
 export function defaultThinkingStyle(kind: ProviderKind): ThinkingStyle {
-  return kind === 'deepseek' || kind === 'vikey' || kind === 'tokenkoding'
+  return kind === 'deepseek' || kind === 'vikey' || kind === 'tokenkoding' || kind === 'yeta'
     ? 'deepseek'
     : kind === 'poolside'
       ? 'poolside'
@@ -234,7 +268,7 @@ export function findModel(
 
 /** Semua model dari penyedia yang sudah diisi API key-nya. */
 export function usableModels(providers: ProviderConfig[]): { provider: ProviderConfig; model: ModelConfig }[] {
-  return providers.filter((p) => p.apiKey.trim()).flatMap((p) => p.models.map((model) => ({ provider: p, model })));
+  return providers.filter(hasKey).flatMap((p) => p.models.map((model) => ({ provider: p, model })));
 }
 
 export function chatUrl(p: ProviderConfig, prefix = false): string {
@@ -337,7 +371,7 @@ export function mergeProviderLists(local: ProviderConfig[], fromBackup: Provider
   const out = [...local];
   for (const b of fromBackup) {
     if (!b || typeof b.id !== 'string' || out.some((p) => p.id === b.id)) continue;
-    out.push({ ...b, apiKey: '' });
+    out.push({ ...b, apiKey: '', moreKeys: undefined });
   }
   return out;
 }

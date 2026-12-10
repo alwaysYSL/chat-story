@@ -1,4 +1,5 @@
 import type { Usage } from '../db';
+import { clearKey, keyProblemOf, markKey, notifySwitch, orderedKeys } from './keys';
 import { httpFetch, isNative } from './native';
 import { chatUrl, type ModelConfig, type ProviderConfig } from './providers';
 
@@ -52,6 +53,8 @@ export class ApiError extends Error {
 
 function errorFromStatus(status: number, detail: string, name: string): ApiError {
   const d = detail ? `: ${detail}` : '.';
+  // Sebagian penyedia (mis. gateway New API) membalas kuota habis dengan 403/429, bukan 402.
+  if (status !== 402 && keyProblemOf(status, detail) === 'spent') return new ApiError('balance', `Saldo atau kuota ${name} habis${d}`);
   switch (status) {
     case 401:
     case 403:
@@ -151,11 +154,11 @@ export async function streamChat(
   const name = req.provider.name;
   if (!navigator.onLine) throw new ApiError('offline', 'Tidak ada koneksi internet.');
 
-  const send = async (): Promise<Response> => {
+  const send = async (key: string): Promise<Response> => {
     try {
       return await httpFetch(chatUrl(req.provider, req.prefix), {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${req.provider.apiKey.trim()}` },
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}` },
         body: JSON.stringify(buildBody(req, true)),
         signal,
       });
@@ -165,13 +168,40 @@ export async function streamChat(
       throw new ApiError('interrupted', await connectFailMessage(chatUrl(req.provider, req.prefix), name));
     }
   };
-  let res = await send();
-  if (!res.ok) {
-    const detail = await readError(res);
-    if (needsReasoning(req, res.status, detail)) res = await send();
-    else throw errorFromStatus(res.status, detail, name);
+  // Beberapa API key: kalau key ditolak (saldo/kuota habis, tidak berlaku, batas permintaan), coba key berikutnya.
+  // Hanya sebelum ada teks; koneksi yang putus di tengah tulisan tidak mengganti key.
+  const keys = await orderedKeys(req.provider);
+  if (!keys.length) throw new ApiError('auth', `API key ${name} kosong. Isi di Pengaturan → Penyedia AI.`);
+  let res: Response | null = null;
+  for (let i = 0; i < keys.length && !res; i++) {
+    const k = keys[i];
+    let r = await send(k.key);
+    if (!r.ok) {
+      let detail = await readError(r);
+      if (needsReasoning(req, r.status, detail)) {
+        r = await send(k.key);
+        if (!r.ok) detail = await readError(r);
+      }
+      if (!r.ok) {
+        const problem = keyProblemOf(r.status, detail);
+        if (problem) {
+          await markKey(req.provider.id, k.key, problem, detail);
+          const next = keys[i + 1];
+          if (next) {
+            notifySwitch(name, k.index, problem, next.index);
+            continue;
+          }
+        }
+        const err = errorFromStatus(r.status, detail, name);
+        if (problem && keys.length > 1) err.message = `Semua ${keys.length} API key ${name} sudah dicoba. ${err.message}`;
+        throw err;
+      }
+    }
+    // Key yang pernah ditandai (masih berlaku atau sudah kedaluwarsa) dan kini berhasil: tandanya dibuang.
+    if (k.stored) await clearKey(req.provider.id, k.key);
+    res = r;
   }
-  if (!res.ok || !res.body) throw errorFromStatus(res.status, await readError(res), name);
+  if (!res || !res.body) throw errorFromStatus(res?.status ?? 0, res ? await readError(res) : '', name);
 
   const reader = res.body.getReader();
   const decoder = new TextDecoder();
@@ -315,9 +345,28 @@ export interface TestResult {
  * (biayanya sangat kecil), karena tidak semua penyedia mengizinkan endpoint daftar model dari browser.
  */
 export async function testProvider(provider: ProviderConfig, model?: ModelConfig): Promise<TestResult> {
-  const name = provider.name;
   const key = provider.apiKey.trim();
   if (!key) throw new ApiError('auth', 'Masukkan API key dulu.');
+  // Hasil tes memperbarui tanda key (dipakai urutan pergantian key dan tombol Cek ulang).
+  try {
+    const r = await testKey(provider, key, model);
+    await clearKey(provider.id, key);
+    return r;
+  } catch (e) {
+    const st = (e as { status?: number; detail?: string }).status;
+    const problem = st ? keyProblemOf(st, (e as { detail?: string }).detail ?? '') : null;
+    if (problem) await markKey(provider.id, key, problem, (e as { detail?: string }).detail);
+    throw e;
+  }
+}
+
+/** Error berstatus HTTP (untuk menandai key dari hasil tes). */
+function httpError(status: number, detail: string, name: string): ApiError {
+  return Object.assign(errorFromStatus(status, detail, name), { status, detail });
+}
+
+async function testKey(provider: ProviderConfig, key: string, model?: ModelConfig): Promise<TestResult> {
+  const name = provider.name;
   if (provider.kind === 'deepseek') {
     let res: Response;
     try {
@@ -325,12 +374,13 @@ export async function testProvider(provider: ProviderConfig, model?: ModelConfig
     } catch {
       throw new ApiError('offline', `Tidak bisa terhubung ke ${name}. Periksa koneksi internet.`);
     }
-    if (!res.ok) throw errorFromStatus(res.status, await readError(res), name);
+    if (!res.ok) throw httpError(res.status, await readError(res), name);
     const j = (await res.json()) as { is_available: boolean; balance_infos: { currency: string; total_balance: string }[] };
     const bal = j.balance_infos.length
       ? j.balance_infos.map((b) => `${b.currency === 'USD' ? '$' : b.currency + ' '}${b.total_balance}`).join(' · ')
       : '0';
-    return { ok: true, text: `Terhubung. Saldo: ${bal}${j.is_available ? '' : ' (tidak cukup)'}` };
+    if (!j.is_available) throw httpError(402, `saldo ${bal}`, name);
+    return { ok: true, text: `Terhubung. Saldo: ${bal}` };
   }
   const m = model ?? provider.models[0];
   if (!m) throw new ApiError('invalid', 'Tambahkan minimal satu model dulu.');
@@ -358,9 +408,9 @@ export async function testProvider(provider: ProviderConfig, model?: ModelConfig
   if (!res.ok) {
     const detail = await readError(res);
     if (needsReasoning(req, res.status, detail)) res = await send();
-    else throw errorFromStatus(res.status, detail, name);
+    else throw httpError(res.status, detail, name);
   }
-  if (!res.ok) throw errorFromStatus(res.status, await readError(res), name);
+  if (!res.ok) throw httpError(res.status, await readError(res), name);
   // Sebagian penyedia mengembalikan status 200 dengan pesan error di isinya.
   const body = (await res.json().catch(() => null)) as { error?: { message?: string }; choices?: unknown[] } | null;
   if (!body || body.error || !Array.isArray(body.choices)) {
@@ -420,7 +470,7 @@ function parseRemote(m: Raw): RemoteModel | null {
 export async function listModels(provider: ProviderConfig): Promise<RemoteModel[]> {
   const name = provider.name;
   const url = `${provider.baseUrl.replace(/\/+$/, '')}/models`;
-  const key = provider.apiKey.trim();
+  const key = (await orderedKeys(provider))[0]?.key ?? '';
   let res: Response;
   try {
     res = await httpFetch(url, { headers: key ? { Authorization: `Bearer ${key}` } : {} });
